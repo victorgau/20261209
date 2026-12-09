@@ -1,1 +1,283 @@
-Hello!
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>飛飛小鳥</title>
+<meta name="claude:search" content="一個類似 Flappy Bird 的 HTML5 橫向捲軸小遊戲。玩家點擊、觸控或按空白鍵讓小鳥振翅，穿過上下水管之間的縫隙得分。畫面是明亮的天空、雲朵、城市剪影與草地，像素風格的黃色小鳥，有開始、暫停與遊戲結束畫面並記錄最高分。">
+<style>
+/* VOICE: 歡樂、明亮的街機小遊戲
+   IDEA: 一台掌上遊戲機，螢幕裡是晴朗的天空
+   PICTURE: 遊戲畫布本身，置頂、占滿主要區域
+   COLOUR+TYPE: 天藍 #4ec0ca、水管綠 #5fbf3a、小鳥黃 #f7c52b；Press Start 2P 標題 + Noto Sans TC
+   LAYOUT: 置中的遊戲機外殼，畫布在上，操作說明在下 */
+:root{color-scheme:light dark;--bg:light-dark(#e9f6f7,#0d1b24);--ink:light-dark(#14262e,#e6f2f4);--shell:light-dark(#ff6b4a,#c8452c);--shell2:light-dark(#d94e30,#8f2d1a);--soft:light-dark(#4b6470,#9fb6bf)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans TC",system-ui,sans-serif;overflow-x:clip;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:16px 12px 32px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+<style>
+h1{font:400 clamp(16px,4vw,22px)/1.3 "Press Start 2P",monospace;margin:4px 0 14px;text-align:center;letter-spacing:0}
+.shell{background:linear-gradient(160deg,var(--shell),var(--shell2));padding:14px 14px 18px;border-radius:22px 22px 40px 22px;box-shadow:0 14px 30px rgba(0,0,0,.25),inset 0 2px 0 rgba(255,255,255,.35);width:min(100%,432px)}
+.screen{position:relative;aspect-ratio:2/3;width:100%;border-radius:10px;overflow:hidden;background:#4ec0ca;box-shadow:inset 0 0 0 4px #1a1a1a}
+.screen canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:manipulation;cursor:pointer;image-rendering:auto}
+.bar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap}
+.btn{font:400 11px/1 "Press Start 2P",monospace;min-height:44px;padding:0 16px;border:0;border-radius:22px;background:#1a1a1a;color:#fff;cursor:pointer;box-shadow:0 4px 0 rgba(0,0,0,.35)}
+.btn:active{transform:translateY(2px);box-shadow:0 2px 0 rgba(0,0,0,.35)}
+.btn:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.best{font:400 11px/1.4 "Press Start 2P",monospace;color:#fff;text-shadow:0 2px 0 rgba(0,0,0,.3)}
+.help{max-width:432px;margin-top:18px;color:var(--soft);font-size:15px;text-align:center}
+kbd{font:700 13px/1 system-ui;background:light-dark(#fff,#1f3440);border:1px solid light-dark(#c5d6db,#35505e);border-radius:5px;padding:3px 6px;color:var(--ink)}
+</style>
+<h1>飛飛小鳥</h1>
+<div class="shell">
+  <div class="screen"><canvas id="c" width="400" height="600" aria-label="遊戲畫面"></canvas></div>
+  <div class="bar">
+    <span class="best" id="bestLbl">最高分 0</span>
+    <span style="display:flex;gap:8px">
+      <button class="btn" id="mute" type="button">音效 開</button>
+      <button class="btn" id="pause" type="button">暫停</button>
+    </span>
+  </div>
+</div>
+<p class="help">點擊畫面、觸控，或按 <kbd>空白鍵</kbd> / <kbd>↑</kbd> 讓小鳥振翅；按 <kbd>P</kbd> 暫停。穿過水管縫隙得分，分數越高水管越密！</p>
+
+<script>
+{
+const cv=document.getElementById('c'),x=cv.getContext('2d');
+const W=400,H=600,GROUND=520;
+const bestLbl=document.getElementById('bestLbl'),pauseBtn=document.getElementById('pause'),muteBtn=document.getElementById('mute');
+
+// 高 DPI 清晰度
+const fit=()=>{const r=Math.min(window.devicePixelRatio||1,2);cv.width=W*r;cv.height=H*r;x.setTransform(r,0,0,r,0,0)};
+fit();window.addEventListener('resize',fit);
+
+let best=0;try{best=+localStorage.getItem('flappyBest')||0}catch(e){}
+bestLbl.textContent='最高分 '+best;
+
+// 音效（WebAudio，第一次互動後才建立）
+let ac=null,muted=false;
+const beep=(f,d,type='square',vol=.08,slide=0)=>{
+  if(muted)return;
+  try{
+    ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+    const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+    o.type=type;o.frequency.setValueAtTime(f,t);
+    if(slide)o.frequency.exponentialRampToValueAtTime(slide,t+d);
+    g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);
+    o.connect(g).connect(ac.destination);o.start(t);o.stop(t+d);
+  }catch(e){}
+};
+const sFlap=()=>beep(520,.12,'square',.05,880);
+const sScore=()=>{beep(880,.08,'square',.05);setTimeout(()=>beep(1320,.12,'square',.05),70)};
+const sHit=()=>{beep(180,.25,'sawtooth',.09,60)};
+
+// 狀態
+const bird={x:110,y:280,vy:0,r:15,rot:0,flap:0};
+let pipes=[],state='ready',score=0,tick=0,groundX=0,flash=0,shake=0,newBest=false,paused=false,deadT=0;
+const GRAV=1500,JUMP=-430,MAXV=620;
+const speed=()=>150+Math.min(score,40)*3;
+const gap=()=>Math.max(128,170-score*1.5);
+const spacing=()=>Math.max(180,220-score*1.5);
+
+// 背景元素
+const clouds=Array.from({length:6},(_,i)=>({x:i*90+Math.random()*40,y:40+Math.random()*160,s:.6+Math.random()*.7}));
+const city=Array.from({length:16},(_,i)=>({x:i*28,w:22+Math.random()*12,h:40+Math.random()*70}));
+const bushes=Array.from({length:12},(_,i)=>({x:i*40,r:18+Math.random()*14}));
+let parts=[];
+
+function reset(){
+  bird.y=280;bird.vy=0;bird.rot=0;pipes=[];score=0;newBest=false;parts=[];
+  state='ready';deadT=0;
+}
+function addPipe(px){
+  const g=gap(),min=70,max=GROUND-70-g;
+  pipes.push({x:px,top:min+Math.random()*(max-min),g,passed:false});
+}
+function flap(){
+  if(paused)return;
+  if(state==='ready'){state='play';addPipe(W+60)}
+  if(state==='play'){bird.vy=JUMP;bird.flap=1;sFlap();
+    for(let i=0;i<4;i++)parts.push({x:bird.x-12,y:bird.y+4,vx:-60-Math.random()*60,vy:(Math.random()-.5)*80,l:.4});
+  }else if(state==='over'&&deadT>.6){reset()}
+}
+function die(){
+  if(state!=='play')return;
+  state='over';flash=1;shake=12;sHit();deadT=0;
+  if(score>best){best=score;newBest=true;try{localStorage.setItem('flappyBest',best)}catch(e){}bestLbl.textContent='最高分 '+best}
+}
+
+function update(dt){
+  tick+=dt;
+  if(flash>0)flash=Math.max(0,flash-dt*3);
+  if(shake>0)shake=Math.max(0,shake-dt*40);
+  parts=parts.filter(p=>(p.l-=dt)>0);parts.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt});
+  const sp=state==='over'?0:speed();
+  clouds.forEach(c=>{c.x-=sp*.12*c.s*dt;if(c.x<-80)c.x=W+40,c.y=40+Math.random()*160});
+  city.forEach(b=>{b.x-=sp*.3*dt;if(b.x<-40)b.x+=city.length*28});
+  bushes.forEach(b=>{b.x-=sp*.55*dt;if(b.x<-40)b.x+=bushes.length*40});
+  groundX=(groundX-sp*dt)%24;
+  if(state==='ready'){bird.y=280+Math.sin(tick*5)*8;bird.rot=0;bird.flap+=dt*6;return}
+  if(state==='over')deadT+=dt;
+  bird.vy=Math.min(bird.vy+GRAV*dt,MAXV);bird.y+=bird.vy*dt;
+  bird.flap=state==='play'?bird.flap+dt*14:bird.flap;
+  const target=bird.vy<0?-.45:Math.min(1.4,bird.vy/400);
+  bird.rot+=(target-bird.rot)*Math.min(1,dt*(bird.vy<0?18:5));
+  if(bird.y+bird.r>=GROUND){bird.y=GROUND-bird.r;bird.vy=0;die()}
+  if(bird.y-bird.r<0){bird.y=bird.r;bird.vy=0}
+  if(state!=='play')return;
+  pipes.forEach(p=>{
+    p.x-=sp*dt;
+    if(!p.passed&&p.x+52<bird.x){p.passed=true;score++;sScore()}
+    // 圓形與矩形碰撞
+    const hit=(rx,ry,rw,rh)=>{const cx=Math.max(rx,Math.min(bird.x,rx+rw)),cy=Math.max(ry,Math.min(bird.y,ry+rh));return (bird.x-cx)**2+(bird.y-cy)**2<(bird.r-2)**2};
+    if(hit(p.x,0,52,p.top)||hit(p.x,p.top+p.g,52,GROUND-p.top-p.g))die();
+  });
+  pipes=pipes.filter(p=>p.x>-60);
+  const last=pipes[pipes.length-1];
+  if(!last||last.x<W-spacing())addPipe(W+10);
+}
+
+// 繪圖
+function rr(px,py,w,h,r){x.beginPath();x.roundRect?x.roundRect(px,py,w,h,r):x.rect(px,py,w,h)}
+function drawBg(){
+  const g=x.createLinearGradient(0,0,0,GROUND);g.addColorStop(0,'#3fb4d6');g.addColorStop(.7,'#8fdde4');g.addColorStop(1,'#d8f3e6');
+  x.fillStyle=g;x.fillRect(0,0,W,GROUND);
+  // 太陽
+  x.fillStyle='rgba(255,240,180,.55)';x.beginPath();x.arc(320,90,46,0,7);x.fill();
+  x.fillStyle='#fff6c9';x.beginPath();x.arc(320,90,30,0,7);x.fill();
+  // 雲
+  clouds.forEach(c=>{x.fillStyle='rgba(255,255,255,.9)';const s=c.s;x.beginPath();
+    x.arc(c.x,c.y,16*s,0,7);x.arc(c.x+18*s,c.y-8*s,20*s,0,7);x.arc(c.x+40*s,c.y,16*s,0,7);x.rect(c.x,c.y,40*s,16*s);x.fill()});
+  // 城市剪影
+  city.forEach(b=>{const top=GROUND-60-b.h;x.fillStyle='#a9dccf';x.fillRect(b.x,top,b.w,b.h+60);
+    x.fillStyle='rgba(255,255,255,.45)';for(let wy=top+8;wy<GROUND-64;wy+=12)for(let wx=b.x+4;wx<b.x+b.w-5;wx+=7)x.fillRect(wx,wy,3,5)});
+  // 灌木
+  bushes.forEach(b=>{x.fillStyle='#6fcf62';x.beginPath();x.arc(b.x,GROUND-6,b.r,Math.PI,0);x.fill();
+    x.fillStyle='#86dd74';x.beginPath();x.arc(b.x-b.r*.3,GROUND-10,b.r*.5,Math.PI,0);x.fill()});
+}
+function drawPipe(px,y,h,up){
+  const pg=x.createLinearGradient(px,0,px+52,0);
+  pg.addColorStop(0,'#4aa72c');pg.addColorStop(.25,'#9be36a');pg.addColorStop(.6,'#5fbf3a');pg.addColorStop(1,'#3a8a22');
+  x.fillStyle=pg;x.fillRect(px+3,y,46,h);
+  x.strokeStyle='#1d4a10';x.lineWidth=2.5;x.strokeRect(px+3,y,46,h);
+  const lipY=up?y+h-26:y;
+  x.fillStyle=pg;rr(px-3,lipY,58,26,3);x.fill();x.stroke();
+  x.fillStyle='rgba(255,255,255,.25)';x.fillRect(px+8,y,4,h);
+}
+function drawGround(){
+  x.fillStyle='#ded895';x.fillRect(0,GROUND,W,H-GROUND);
+  x.fillStyle='#5fbf3a';x.fillRect(0,GROUND,W,14);
+  x.fillStyle='#86dd5a';for(let i=-1;i<W/24+2;i++){x.beginPath();const gx=i*24+groundX;x.moveTo(gx,GROUND+14);x.lineTo(gx+12,GROUND+14);x.lineTo(gx+24,GROUND);x.lineTo(gx+12,GROUND);x.fill()}
+  x.fillStyle='#3a8a22';x.fillRect(0,GROUND+14,W,3);x.fillStyle='#c9c27a';
+  for(let i=-1;i<W/24+2;i++)x.fillRect(i*24+groundX*1+6,GROUND+34,10,4);
+  x.fillStyle='#1d4a10';x.fillRect(0,GROUND-1,W,2);
+}
+function drawBird(){
+  x.save();x.translate(bird.x,bird.y);x.rotate(bird.rot);
+  // 影子邊
+  x.fillStyle='#1a1a1a';x.beginPath();x.ellipse(0,0,bird.r+3,bird.r+1,0,0,7);x.fill();
+  const bg=x.createRadialGradient(-4,-6,2,0,0,bird.r+2);bg.addColorStop(0,'#ffe680');bg.addColorStop(1,'#f2a91d');
+  x.fillStyle=bg;x.beginPath();x.ellipse(0,0,bird.r+1,bird.r-1,0,0,7);x.fill();
+  // 肚子
+  x.fillStyle='#fff3c4';x.beginPath();x.ellipse(-1,6,9,5,0,0,7);x.fill();
+  // 翅膀
+  const wy=Math.sin(bird.flap)*6;
+  x.fillStyle='#fff';x.strokeStyle='#1a1a1a';x.lineWidth=2;
+  x.beginPath();x.ellipse(-8,2+wy*.6,8,5+Math.abs(wy)*.3,-.2,0,7);x.fill();x.stroke();
+  // 眼睛
+  x.fillStyle='#fff';x.beginPath();x.arc(7,-6,6.5,0,7);x.fill();x.stroke();
+  x.fillStyle='#1a1a1a';x.beginPath();x.arc(9,-6,state==='over'?1.5:3,0,7);x.fill();
+  if(state==='over'){x.beginPath();x.moveTo(5,-9);x.lineTo(11,-3);x.moveTo(11,-9);x.lineTo(5,-3);x.stroke()}
+  // 嘴
+  x.fillStyle='#ff6b4a';rr(8,0,14,5,3);x.fill();x.stroke();rr(8,4,12,5,3);x.fill();x.stroke();
+  x.restore();
+}
+function txt(s,px,py,size,fill='#fff',align='center'){
+  x.font=`${size}px "Press Start 2P",monospace`;x.textAlign=align;x.textBaseline='middle';
+  x.lineJoin='round';x.lineWidth=Math.max(4,size/4);x.strokeStyle='#1a1a1a';x.strokeText(s,px,py);
+  x.fillStyle=fill;x.fillText(s,px,py);
+}
+function cjk(s,px,py,size,fill='#fff'){
+  x.font=`700 ${size}px "Noto Sans TC",system-ui,sans-serif`;x.textAlign='center';x.textBaseline='middle';
+  x.lineJoin='round';x.lineWidth=5;x.strokeStyle='#1a1a1a';x.strokeText(s,px,py);x.fillStyle=fill;x.fillText(s,px,py);
+}
+function panel(px,py,w,h){
+  x.fillStyle='#1a1a1a';rr(px-3,py-3,w+6,h+6,12);x.fill();
+  x.fillStyle='#ded895';rr(px,py,w,h,10);x.fill();
+  x.fillStyle='#f4efb8';rr(px+6,py+6,w-12,h-12,7);x.fill();
+}
+function medal(px,py,s){
+  const c=s>=40?['#e5f3ff','#9ac7e8']:s>=20?['#ffe066','#d4a017']:s>=10?['#e8e8e8','#a8a8a8']:['#f0b27a','#b06a2c'];
+  x.fillStyle='#1a1a1a';x.beginPath();x.arc(px,py,25,0,7);x.fill();
+  const g=x.createRadialGradient(px-6,py-6,2,px,py,23);g.addColorStop(0,c[0]);g.addColorStop(1,c[1]);
+  x.fillStyle=g;x.beginPath();x.arc(px,py,22,0,7);x.fill();
+  x.fillStyle='rgba(255,255,255,.7)';x.beginPath();
+  for(let i=0;i<10;i++){const a=i*Math.PI/5-Math.PI/2,r=i%2?5:11;x.lineTo(px+Math.cos(a)*r,py+Math.sin(a)*r)}x.fill();
+}
+function draw(){
+  x.save();
+  if(shake>0)x.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);
+  drawBg();
+  pipes.forEach(p=>{drawPipe(p.x,-4,p.top+4,true);drawPipe(p.x,p.top+p.g,GROUND-p.top-p.g,false)});
+  drawGround();
+  parts.forEach(p=>{x.globalAlpha=p.l/.4;x.fillStyle='#fff';x.beginPath();x.arc(p.x,p.y,3,0,7);x.fill()});x.globalAlpha=1;
+  drawBird();
+  x.restore();
+  if(state==='play')txt(String(score),W/2,70,40);
+  if(state==='ready'){
+    txt('READY',W/2,140,34,'#ffd23f');
+    cjk('點擊或按空白鍵開始',W/2,400,20);
+    const a=.5+Math.sin(tick*6)*.5;x.globalAlpha=.4+a*.6;
+    x.fillStyle='#fff';x.strokeStyle='#1a1a1a';x.lineWidth=3;
+    x.beginPath();x.moveTo(W/2,440);x.lineTo(W/2-12,462);x.lineTo(W/2+12,462);x.closePath();x.fill();x.stroke();
+    x.globalAlpha=1;
+  }
+  if(state==='over'){
+    const k=Math.min(1,deadT*3),oy=(1-k)*60;
+    x.globalAlpha=k;
+    txt('GAME OVER',W/2,130-oy*.5,30,'#ff7a45');
+    panel(60,190+oy,280,150);
+    x.font='11px "Press Start 2P",monospace';x.fillStyle='#d36b33';x.textAlign='left';x.fillText('MEDAL',84,215+oy);
+    x.textAlign='right';x.fillText('SCORE',316,215+oy);x.fillText('BEST',316,275+oy);
+    medal(118,270+oy,score);
+    txt(String(score),316,242+oy,22,'#fff','right');
+    txt(String(best),316,302+oy,22,'#fff','right');
+    if(newBest){x.fillStyle='#ff4a3d';rr(186,262+oy,52,20,4);x.fill();x.font='9px "Press Start 2P",monospace';x.fillStyle='#fff';x.textAlign='center';x.fillText('NEW',212,273+oy)}
+    if(deadT>.6)cjk('點擊畫面再玩一次',W/2,390,20,'#fff');
+    x.globalAlpha=1;
+  }
+  if(paused){x.fillStyle='rgba(0,0,0,.45)';x.fillRect(0,0,W,H);txt('PAUSED',W/2,H/2-10,30);cjk('按 P 或「繼續」回到遊戲',W/2,H/2+40,17)}
+  if(flash>0){x.fillStyle=`rgba(255,255,255,${flash})`;x.fillRect(0,0,W,H)}
+}
+
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(.033,(now-last)/1000);last=now;
+  if(!paused)update(dt);
+  draw();requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// 輸入
+cv.addEventListener('pointerdown',e=>{e.preventDefault();flap()});
+window.addEventListener('keydown',e=>{
+  if(e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW'){e.preventDefault();if(e.repeat)return;flap()}
+  if(e.code==='KeyP'||e.code==='Escape')togglePause();
+});
+function togglePause(){
+  if(state!=='play'){paused=false;pauseBtn.textContent='暫停';return}
+  paused=!paused;pauseBtn.textContent=paused?'繼續':'暫停';last=performance.now();
+}
+pauseBtn.addEventListener('click',()=>{togglePause();pauseBtn.blur()});
+muteBtn.addEventListener('click',()=>{muted=!muted;muteBtn.textContent=muted?'音效 關':'音效 開';muteBtn.blur()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='play'&&!paused)togglePause()});
+}
+</script>
+</body>
+</html>
